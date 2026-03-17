@@ -1,0 +1,346 @@
+// ══════════════════════════════════════════════════════
+// Function: Update_Project_task_RR
+// Trigger:  Zoho Projects → Workflow Rule → Task Updated
+// Args:     project_id, task_id
+// ══════════════════════════════════════════════════════
+
+// ⚠️ CONFIGURATION — Update these values before deploying:
+portalId = "YOUR_PORTAL_ID";  // Replace with your Zoho Projects Portal ID
+
+if(project_id == null || project_id == "")
+{
+	info "❌ No project_id received. Exiting.";
+	return "error: no project_id";
+}
+if(task_id == null || task_id == "")
+{
+	info "❌ No task_id received. Exiting.";
+	return "error: no task_id";
+}
+info "=== TASK UPDATED TRIGGERED === Project: " + project_id + " | Task: " + task_id;
+
+// ══════════════════════════════════════════
+// ── STEP 1: Fetch Project Details ──
+// ══════════════════════════════════════════
+project_url = "https://projectsapi.zoho.com/restapi/portal/" + portalId + "/projects/" + project_id + "/";
+project_response = invokeurl
+[
+	url :project_url
+	type :GET
+	connection:"project_connection"
+];
+projects_list = project_response.get("projects");
+if(projects_list == null || projects_list.size() == 0)
+{
+	info "❌ No project data from API for ID: " + project_id;
+	return "error: no project data";
+}
+project = projects_list.get(0);
+
+// ── Project basic fields ──
+api_owner_name = ifnull(project.get("owner_name"),"");
+api_owner_email = ifnull(project.get("owner_email"),"");
+proj_start_raw = ifnull(project.get("start_date"),"");
+proj_end_raw = ifnull(project.get("end_date"),"");
+
+// ── Project custom fields ──
+proj_cfMap = Map();
+proj_customFields = project.get("custom_fields");
+if(proj_customFields != null)
+{
+	for each  cf in proj_customFields
+	{
+		for each  k in cf.keys()
+		{
+			proj_cfMap.put(k,cf.get(k));
+		}
+	}
+}
+
+// ── Extract project custom fields — update field names to match your setup ──
+customer_name = ifnull(proj_cfMap.get("Customer"),"");
+engine_name_proj = ifnull(proj_cfMap.get("Engine Name"),"");
+location_name_proj = ifnull(proj_cfMap.get("Location Name"),"");
+invoice_status = ifnull(proj_cfMap.get("Invoice Status"),"");
+sale_order_total = ifnull(proj_cfMap.get("Sale Order Total"),"");
+invoiced_date_raw = ifnull(proj_cfMap.get("Invoiced Date"),"");
+info "👤 Project Owner : " + api_owner_name;
+info "🏢 Customer      : " + customer_name;
+info "⚙️ Engine Name   : " + engine_name_proj;
+info "📍 Location Name : " + location_name_proj;
+
+// ── Date conversions (MM-dd-yyyy → dd-MMM-yyyy) ──
+proj_start = "";
+proj_end = "";
+invoiced_date = "";
+if(proj_start_raw != "")
+{
+	proj_start = proj_start_raw.toDate("MM-dd-yyyy").toString("dd-MMM-yyyy");
+}
+if(proj_end_raw != "")
+{
+	proj_end = proj_end_raw.toDate("MM-dd-yyyy").toString("dd-MMM-yyyy");
+}
+if(invoiced_date_raw != "")
+{
+	invoiced_date = invoiced_date_raw.toDate("MM-dd-yyyy").toString("dd-MMM-yyyy");
+}
+
+// ══════════════════════════════════════════
+// ── STEP 2: Fetch Task Details ──
+// ══════════════════════════════════════════
+task_url = "https://projectsapi.zoho.com/restapi/portal/" + portalId + "/projects/" + project_id + "/tasks/" + task_id + "/";
+task_response = invokeurl
+[
+	url :task_url
+	type :GET
+	connection:"project_connection"
+];
+tasks_list = task_response.get("tasks");
+if(tasks_list == null || tasks_list.size() == 0)
+{
+	info "❌ No task data from API for task_id: " + task_id;
+	return "error: no task data";
+}
+task = tasks_list.get(0);
+
+// ── Task basic fields ──
+task_name = ifnull(task.get("name"),"");
+task_status_obj = task.get("status");
+task_status = "";
+if(task_status_obj != null)
+{
+	task_status = ifnull(task_status_obj.get("name"),"");
+}
+task_start_raw = ifnull(task.get("start_date"),"");
+task_due_raw = ifnull(task.get("end_date"),"");
+task_percent = ifnull(task.get("percent_complete"),"0").toString();
+
+// ── Task owner (full_name for complete name) ──
+task_owner_name = "";
+task_owner_email = "";
+task_details_obj = task.get("details");
+if(task_details_obj != null)
+{
+	owners_list = task_details_obj.get("owners");
+	if(owners_list != null && owners_list.size() > 0)
+	{
+		task_owner_name = ifnull(owners_list.get(0).get("full_name"),"");
+		task_owner_email = ifnull(owners_list.get(0).get("email"),"");
+	}
+}
+
+// ── Task date conversions ──
+task_start = "";
+task_due = "";
+if(task_start_raw != "")
+{
+	task_start = task_start_raw.toDate("MM-dd-yyyy").toString("dd-MMM-yyyy");
+}
+if(task_due_raw != "")
+{
+	task_due = task_due_raw.toDate("MM-dd-yyyy").toString("dd-MMM-yyyy");
+}
+
+// ── Task custom fields via label_name ──
+task_cfMap = Map();
+task_customFields = task.get("custom_fields");
+if(task_customFields != null)
+{
+	for each  tcf in task_customFields
+	{
+		lbl = ifnull(tcf.get("label_name"),"");
+		val = ifnull(tcf.get("value"),"");
+		if(lbl != "")
+		{
+			task_cfMap.put(lbl,val);
+		}
+	}
+}
+
+// ── Extract task custom fields — update field names to match your setup ──
+task_test_type_raw = ifnull(task_cfMap.get("Test Type"),"");
+task_num_runs = ifnull(task_cfMap.get("# of Runs"),"");
+task_run_duration = ifnull(task_cfMap.get("Run Duration [mins]"),"");
+task_customer_raw = ifnull(task_cfMap.get("Customer"),"");
+
+// ── Strip HTML tags from Test Type (Zoho sometimes wraps values in <div>) ──
+test_type_clean = task_test_type_raw.replaceAll("<div>","").replaceAll("</div>","").replaceAll("<br>","").replaceAll("</br>","").replaceAll("<br/>","").trim();
+
+// ── Final customer: task-level takes priority, fallback to project-level ──
+final_customer = task_customer_raw;
+if(final_customer == "")
+{
+	final_customer = customer_name;
+}
+
+// ── Tags ──
+task_tags = "";
+tags_list = task.get("tags");
+if(tags_list != null && tags_list.size() > 0)
+{
+	for each  tg in tags_list
+	{
+		if(task_tags != "")
+		{
+			task_tags = task_tags + ", ";
+		}
+		task_tags = task_tags + ifnull(tg.get("name"),"");
+	}
+}
+info "📝 Task Name   : " + task_name;
+info "📌 Task Status : " + task_status;
+info "👤 Task Owner  : " + task_owner_name + " | " + task_owner_email;
+info "📅 Task Start  : " + task_start;
+info "📅 Task Due    : " + task_due;
+info "🧪 Test Type   : " + test_type_clean;
+info "🏷️ Tags        : " + task_tags;
+
+// ══════════════════════════════════════════
+// ── STEP 3: Build Creator Update Map ──
+// ── Map Zoho Projects fields → Zoho Creator field links
+// ── Update Creator field link names to match your form
+// ══════════════════════════════════════════
+project_map = Map();
+
+// ── Always update these from task data ──
+project_map.put("Project_Name",task_name);
+project_map.put("Project_Id",project_id);
+project_map.put("Status",task_status);
+project_map.put("Start_Date",task_start);
+project_map.put("End_Date",task_due);
+project_map.put("Owner",task_owner_name);
+project_map.put("Owner_Email",task_owner_email);
+project_map.put("Test_Type",test_type_clean);
+project_map.put("Invoice_Status1",invoice_status);
+project_map.put("Total_Invoice_amount",sale_order_total);
+project_map.put("Invoiced_date",invoiced_date);
+
+// ── Engine & Location: always sync from project custom fields ──
+if(engine_name_proj != "")
+{
+	project_map.put("Engine",engine_name_proj);
+	info "⚙️ Engine set from project: " + engine_name_proj;
+}
+if(location_name_proj != "")
+{
+	project_map.put("Location",location_name_proj);
+	info "📍 Location set from project: " + location_name_proj;
+}
+
+// ══════════════════════════════════════════
+// ── STEP 4: CLIENT Lookup in Creator ──
+// ── Tries 3 match strategies before auto-creating
+// ── Update app/form names to match your Creator setup
+// ══════════════════════════════════════════
+// Replace "YOUR_CREATOR_APP_OWNER", "YOUR_APP_LINK_NAME" with your values
+creatorOwner = "YOUR_CREATOR_APP_OWNER";
+creatorApp   = "YOUR_APP_LINK_NAME";
+creatorConn  = "zoho_projects_conn";  // Update if your connection name differs
+
+if(final_customer != "")
+{
+	client_id_found = "";
+
+	// Attempt 1: Exact match
+	r1 = zoho.creator.getRecords(creatorOwner,creatorApp,"Contacts_for_Admins","Name == \"" + final_customer + "\"",1,1,creatorConn);
+	if(r1.get("code") == 3000 && r1.get("data").size() > 0)
+	{
+		client_id_found = r1.get("data").get(0).get("ID").toString();
+		info "✅ Client exact match: " + final_customer;
+	}
+
+	// Attempt 2: Contains match
+	if(client_id_found == "")
+	{
+		r2 = zoho.creator.getRecords(creatorOwner,creatorApp,"Contacts_for_Admins","Name contains \"" + final_customer + "\"",1,1,creatorConn);
+		if(r2.get("code") == 3000 && r2.get("data").size() > 0)
+		{
+			client_id_found = r2.get("data").get(0).get("ID").toString();
+			info "ℹ️ Client via contains: " + final_customer;
+		}
+	}
+
+	// Attempt 3: Starts-with match (first 10 chars)
+	if(client_id_found == "")
+	{
+		prefix_len = 10;
+		if(final_customer.length() < 10)
+		{
+			prefix_len = final_customer.length();
+		}
+		name_prefix = final_customer.subString(0,prefix_len);
+		r3 = zoho.creator.getRecords(creatorOwner,creatorApp,"Contacts_for_Admins","Name starts with \"" + name_prefix + "\"",1,1,creatorConn);
+		if(r3.get("code") == 3000 && r3.get("data").size() > 0)
+		{
+			client_id_found = r3.get("data").get(0).get("ID").toString();
+			info "ℹ️ Client via startsWith: " + final_customer;
+		}
+	}
+
+	if(client_id_found != "")
+	{
+		project_map.put("Client",client_id_found.toLong());
+	}
+	else
+	{
+		// Attempt 4: Auto-create the client in Creator
+		new_client_map = Map();
+		new_client_map.put("Name",final_customer);
+		create_client = zoho.creator.createRecord(creatorOwner,creatorApp,"Add_Contact",new_client_map,Map(),creatorConn);
+		if(create_client.get("code") == 3000)
+		{
+			project_map.put("Client",create_client.get("data").get("ID").toLong());
+			info "✅ CLIENT AUTO-CREATED: " + final_customer;
+		}
+		else
+		{
+			info "⚠️ Client not linked: " + final_customer + " | code: " + create_client.get("code");
+		}
+	}
+}
+
+// ══════════════════════════════════════════
+// ── STEP 5: Check Exists → UPDATE or CREATE ──
+// ── Looks up by Project_Id; updates if found, creates if not
+// ══════════════════════════════════════════
+other_params = Map();
+proj_filter = "Project_Id == \"" + project_id + "\"";
+search = zoho.creator.getRecords(creatorOwner,creatorApp,"Projects_for_Admins",proj_filter,1,1,creatorConn);
+
+if(search.get("code") == 3000 && search.get("data").size() > 0)
+{
+	// ── UPDATE existing record ──
+	creator_rec_id = search.get("data").get(0).get("ID");
+	update_resp = zoho.creator.updateRecord(creatorOwner,creatorApp,"Projects_for_Admins",creator_rec_id.toLong(),project_map,other_params,creatorConn);
+	if(update_resp.get("code") == 3000)
+	{
+		info "✅ UPDATED Creator record";
+		info "   Project  : " + project_id;
+		info "   Status   : " + task_status;
+		info "   Owner    : " + task_owner_name;
+		info "   Start    : " + task_start;
+		info "   Engine   : " + engine_name_proj;
+		info "   Location : " + location_name_proj;
+		info "   Client   : " + final_customer;
+	}
+	else
+	{
+		info "❌ UPDATE ERROR | Response: " + update_resp;
+	}
+}
+else
+{
+	// ── CREATE new record (fallback) ──
+	create_resp = zoho.creator.createRecord(creatorOwner,creatorApp,"Schedule_A_Project_Release",project_map,other_params,creatorConn);
+	if(create_resp.get("code") == 3000)
+	{
+		info "✅ CREATED Creator record (fallback) for Project: " + project_id;
+	}
+	else
+	{
+		info "❌ CREATE ERROR | Response: " + create_resp;
+	}
+}
+
+return "success";
